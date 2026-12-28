@@ -21,7 +21,8 @@ import { createKnowledgeTools } from '../agent/tools/knowledge-tools'
 import { createSkillTools } from '../agent/tools/skill-tools'
 import { getAllSkills, getSkillById, isSkillAllowedByPolicy, resolveSkillEnabledOverrides, resolveTaskSkills } from '../skills'
 import type { SkillDefinition, SkillStageId } from '../skills'
-import { normalizeSettings, validateSettings } from '../settings'
+import { normalizeTaskSettings } from '../codex-task-settings'
+import { validateSettings } from '../settings'
 import { aiGenerateText } from '../generate'
 import { normalizeAssistantExecutionSettings } from '../../../shared/assistant-execution-settings'
 import { assembleContextBlock, contextBuilder, estimateTokens } from './context-builder'
@@ -79,17 +80,24 @@ export function createExecutionPlanner(
     //   - 自动补 baseUrl 的 /v1 后缀（否则 openai-compatible 打到根路径，中转站会返回 HTML）
     //   - provider 名转小写、temperature/topP 边界化、缺失字段回退默认值
     // 与 validateSettings 一并调用，配置缺失时立即抛错而不是发出去空转。
-    const settings = normalizeSettings(rawSettings)
-    validateSettings(settings)
+    const intentSettings = normalizeTaskSettings(rawSettings, 'assistant-intent')
+    validateSettings(intentSettings)
 
     // 1. Planner：先决定本轮是轻量对话、审计、修正还是分批任务。
-    const { assistantMaxSteps: maxSteps } = normalizeAssistantExecutionSettings(settings)
+    const { assistantMaxSteps: maxSteps } = normalizeAssistantExecutionSettings(intentSettings)
     const routing = resumeGoal || request.userInputResponse ? undefined : await routeAssistantIntent({
       request, recentTurns, signal,
-      generate: (prompt, routingSignal) => aiGenerateText(settings, prompt, undefined, routingSignal, {
+      generate: (prompt, routingSignal) => aiGenerateText(intentSettings, prompt, undefined, routingSignal, {
         preferLowReasoning: true
       })
     })
+    const settings = normalizeTaskSettings(rawSettings, taskForSurface(surface), {
+      quickAction: request.intentHint,
+      userPrompt: resumeGoal ?? request.userMessage,
+      intent: routing?.intent,
+      stageId: routing?.skillStage
+    })
+    validateSettings(settings)
     const archiveAudit = canArchiveAudit(surface.id, routing?.archiveAudit === true)
     const hasTool = resolveTurnToolSelection(surface, archiveAudit)
     const workspace = getProjectView(snapshot, session.projectId)?.workspace

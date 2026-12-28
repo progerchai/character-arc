@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { BookOpen, ChevronDown, Clock3, Cpu, Download, Layers, MessageSquareText, RefreshCw, ScrollText, Timer } from 'lucide-vue-next'
-import { NButton, NModal, NSelect, NTag, useMessage } from 'naive-ui'
+import { NButton, NModal, NPopover, NSelect, NSwitch, NTag, useMessage } from 'naive-ui'
+import { CODEX_GROUPS, normalizeCodexRouting, type CodexGroup } from '@shared/codex-routing'
 import AiLogRequestTable from './AiLogRequestTable.vue'
 import AiLogResponsePreview from './AiLogResponsePreview.vue'
 import { useAppStore } from '@/stores/app'
@@ -62,6 +63,25 @@ const activeModel = computed({
   get: () => appStore.appSettings.model,
   set: (model: string) => appStore.updateActiveAiProfileModel(model)
 })
+
+const codexProfile = computed(() => appStore.appSettings.aiProfiles.find(
+  profile => profile.id === activeProfileId.value && profile.provider === 'codex-cli'
+))
+const routing = computed(() => normalizeCodexRouting(codexProfile.value?.codexRouting))
+const routePreview = computed(() => CODEX_GROUPS.map(group => {
+  const rule = routing.value.rules[group.id]
+  const model = rule.model === 'inherit' ? activeModel.value : rule.model
+  const effort = rule.effort === 'inherit' ? appStore.appSettings.codexReasoningEffort : rule.effort
+  return { label: group.label, model, effort }
+}))
+function toggleRouting(enabled: boolean) {
+  if (codexProfile.value) {
+    appStore.updateAiProfile(codexProfile.value.id, { codexRouting: { ...routing.value, enabled } })
+  }
+}
+function groupLabel(id: CodexGroup) {
+  return CODEX_GROUPS.find(group => group.id === id)?.label ?? id
+}
 
 const hasProfiles = computed(() => appStore.appSettings.aiProfiles.length > 0)
 const aiRunLogs = computed(() => appStore.allAiRuns)
@@ -247,7 +267,26 @@ function loadMoreAiRunLogs(): void {
 
 <template>
   <div v-if="hasProfiles" class="titlebar-switcher">
-    <span class="switcher-label">模型切换:</span>
+    <n-popover v-if="codexProfile" trigger="click" placement="bottom-end" :width="330">
+      <template #trigger>
+        <button class="mode" :class="{ auto: routing.enabled }" title="查看并切换 Codex 任务分配">
+          {{ routing.enabled ? '自动' : '手动' }} <ChevronDown :size="12" />
+        </button>
+      </template>
+      <div class="route-preview">
+        <div class="route-heading">
+          <strong>按创作任务自动切换</strong>
+          <n-switch size="small" :value="routing.enabled" aria-label="按创作任务自动切换" @update:value="toggleRouting" />
+        </div>
+        <template v-if="routing.enabled">
+          <div v-for="row in routePreview" :key="row.label" class="route-line">
+            <span>{{ row.label }}</span><span>{{ row.model }}</span><b>{{ row.effort }}</b>
+          </div>
+        </template>
+        <small>{{ routing.enabled ? '顶部选择仅用于跟随当前模型的任务。' : '所有任务使用顶部选择的模型。' }}可在首页设置的「AI 接口配置」中调整规则。</small>
+      </div>
+    </n-popover>
+    <span v-else class="switcher-label">模型切换</span>
     <n-select
       :value="activeProfileId"
       :options="profileOptions"
@@ -262,6 +301,7 @@ function loadMoreAiRunLogs(): void {
       :options="modelOptions"
       size="tiny"
       class="switcher-model"
+      :title="codexProfile && routing.enabled ? '当前模型仅用于设置了跟随的任务' : '选择模型'"
       filterable
       tag
       :consistent-menu-width="false"
@@ -337,6 +377,9 @@ function loadMoreAiRunLogs(): void {
 
         <div class="ai-log-card__meta">
           <span><Cpu :size="14" />{{ item.run.provider }} / {{ item.run.model }}</span>
+          <span v-if="item.run.codexSelection" class="route-label">
+            {{ groupLabel(item.run.codexSelection.group) }} · {{ item.run.codexSelection.effort }}
+          </span>
           <span v-if="item.projectTitle || item.chapterTitle">
             <BookOpen :size="14" />{{ [item.projectTitle, item.chapterTitle].filter(Boolean).join(' / ') }}
           </span>
@@ -386,6 +429,33 @@ function loadMoreAiRunLogs(): void {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
+
+.mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--arc-bg-weak);
+  border: 1px solid var(--arc-border);
+  border-radius: 7px;
+  padding: 4px 7px;
+  color: var(--arc-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mode.auto, .mode:hover, .route-label {
+  color: var(--arc-primary);
+  background: color-mix(in srgb, var(--arc-primary) 9%, transparent);
+}
+.route-preview { font-size: 13px; padding: 5px 2px; }
+.route-heading, .route-line { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.route-heading { margin-bottom: 10px; }
+.route-line { font-size: 12px; border-top: 1px solid var(--arc-border); padding: 6px 0; }
+.route-line span:nth-child(2) { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
+.route-line span:first-child { flex-shrink: 0; }
+.route-line b { width: 52px; text-align: right; color: var(--arc-primary); }
+.route-preview small { display: block; font-size: 12px; color: var(--arc-text-secondary); line-height: 1.6; margin-top: 6px; }
+.route-label { padding: 2px 7px; border-radius: 5px; }
 
 .switcher-label {
   color: var(--arc-text-hint);

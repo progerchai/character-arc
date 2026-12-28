@@ -2,7 +2,8 @@ import { buildStoryStateContext, applyStateDelta } from '../story-state-store'
 import { extractStateDeltaViaLLMWithDiagnostics } from './runtime/orchestrator'
 import type { AiRunUsage, AppSettings } from './shared-types'
 import { ensureWorkspaceDb } from '../workspace-store'
-import { normalizeSettings, validateSettings } from './settings'
+import { normalizeTaskSettings } from './codex-task-settings'
+import { validateSettings } from './settings'
 import {
   beginBackfillChapter,
   buildBackfillContentHash,
@@ -94,7 +95,7 @@ export async function backfillProjectStateFromChapters(
   onProgress: (p: BackfillProgressPayload) => void,
   options: BackfillOptions = {}
 ): Promise<BackfillResult> {
-  const normalizedSettings = normalizeSettings(settings)
+  const normalizedSettings = normalizeTaskSettings(settings, 'state-backfill')
   validateSettings(normalizedSettings)
   const db = await ensureWorkspaceDb()
 

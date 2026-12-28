@@ -25,6 +25,7 @@ export type ProviderName =
  * 聊天和图片生成共用同一组 provider/model/key，embedding 和图片可单独配置。
  */
 export type AppSettings = AssistantExecutionSettings & {
+  codexSelection?: import('@shared/codex-routing').CodexSelection
   provider: string
   model: string
   apiKey: string
@@ -130,6 +131,7 @@ export type AiRunUsage = {
 }
 
 export type AiRunMeta = {
+  codexSelection?: import('@shared/codex-routing').CodexSelection
   id?: string
   modelRequests?: import('@shared/ai-model-request').AiModelRequestTrace[]
   task: AiTaskName

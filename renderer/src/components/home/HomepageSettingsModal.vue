@@ -21,6 +21,8 @@ import type { AiProfile, AppSettings, DarkModeStyle, ThemeName } from '@/types/a
 import { isCodexCliProvider, isOpenAIChatProtocol, resolveAiProviderProtocol } from '@shared/ai-provider-catalog'
 import { DEFAULT_ASSISTANT_EXECUTION_SETTINGS, normalizeAssistantExecutionSettings } from '@shared/assistant-execution-settings'
 import DatabaseBackupSettings from './DatabaseBackupSettings.vue'
+import CodexTaskRouting from './CodexTaskRouting.vue'
+import { normalizeCodexRouting } from '@shared/codex-routing'
 
 const props = defineProps<{
   show: boolean
@@ -36,7 +38,7 @@ const isTestingAiConnection = ref(false)
 const isTestingProxyConnection = ref(false)
 const proxyTestIp = ref('')
 const isFetchingModels = ref(false)
-const fetchedModels = ref<Array<{ id: string; ownedBy: string | null }>>([])
+const fetchedModels = ref<Array<{ id: string; ownedBy: string | null; efforts?: string[] }>>([])
 const isFetchingImageModels = ref(false)
 const fetchedImageModels = ref<Array<{ id: string; ownedBy: string | null }>>([])
 
@@ -330,6 +332,15 @@ watch(
   { immediate: true }
 )
 
+watch(
+  () => props.show && isCodexCli.value && editingProfile.value?.codexRouting?.enabled
+    ? editingProfileId.value : '',
+  id => {
+    if (id && !fetchedModels.value.length) void handleFetchModels(true)
+  },
+  { immediate: true }
+)
+
 function closeModal(): void {
   syncDraftFromStore()
   emit('update:show', false)
@@ -396,6 +407,7 @@ function handleCopyProfile(): void {
     apiProtocol: source.apiProtocol ?? 'auto',
     codexCliPath: source.codexCliPath ?? '',
     codexReasoningEffort: source.codexReasoningEffort ?? 'default',
+    codexRouting: source.codexRouting ? normalizeCodexRouting(source.codexRouting) : undefined,
     temperature: source.temperature,
     topP: source.topP,
     presencePenalty: source.presencePenalty,
@@ -499,21 +511,26 @@ function buildProfilePayload(): AppSettings {
   }
 }
 
-async function handleFetchModels(): Promise<void> {
+async function handleFetchModels(silent = false): Promise<void> {
   if (isFetchingModels.value) return
   isFetchingModels.value = true
+  const profileId = editingProfileId.value
+  const provider = editingProfile.value?.provider
   try {
     const result = await window.characterArc.fetchModels(toIpcPayload(buildProfilePayload()))
+    if (profileId !== editingProfileId.value || provider !== editingProfile.value?.provider) return
     if (!result.success) throw new Error(result.error ?? '获取模型列表失败')
     fetchedModels.value = result.result ?? []
+    if (silent) return
     if (fetchedModels.value.length === 0) {
       message.warning('该供应商未返回任何可用模型，请手动输入模型名称。')
     } else {
       message.success(`获取到 ${fetchedModels.value.length} 个可用模型`)
     }
   } catch (error) {
-    fetchedModels.value = []
-    message.error(error instanceof Error ? error.message : '获取模型列表失败')
+    if (!silent && profileId === editingProfileId.value && provider === editingProfile.value?.provider) {
+      message.error(error instanceof Error ? error.message : '获取模型列表失败')
+    }
   } finally {
     isFetchingModels.value = false
   }
@@ -707,7 +724,7 @@ async function saveSettings(): Promise<void> {
                     class="model-fetch-btn"
                     title="获取模型列表"
                     :disabled="!canFetchModels"
-                    @click="handleFetchModels"
+                    @click="handleFetchModels()"
                   >
                     <template #icon>
                       <RefreshCw v-if="fetchedModels.length > 0" :size="16" :class="{ 'spin-icon': isFetchingModels }" />
@@ -727,6 +744,15 @@ async function saveSettings(): Promise<void> {
                 @update:value="(value) => updateEditingProfile({ codexReasoningEffort: value ?? 'default' })"
               />
             </n-form-item>
+            <CodexTaskRouting
+              v-if="isCodexCli"
+              :key="editingProfile.id"
+              :profile="editingProfile"
+              :models="fetchedModels"
+              :loading="isFetchingModels"
+              @refresh="handleFetchModels"
+              @change="(codexRouting) => updateEditingProfile({ codexRouting })"
+            />
             <details v-else class="advanced-settings">
               <summary>
                 <span class="advanced-settings-label">

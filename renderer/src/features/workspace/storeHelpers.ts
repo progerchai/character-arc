@@ -1,4 +1,5 @@
 import { toRaw } from 'vue'
+import { normalizeCodexRouting } from '@shared/codex-routing'
 import { normalizeWritingStylePresetId } from '@shared/writing-styles'
 import { normalizeSkillUsePolicy } from '@shared/assistant-runtime'
 import { normalizeChapterOrder } from '@shared/chapter-order'
@@ -359,6 +360,7 @@ function normalizeAiProfile(profile: AiProfile): AiProfile {
         ? profile.apiProtocol
         : 'auto',
     codexCliPath: String(profile.codexCliPath ?? '').trim(),
+    codexRouting: profile.codexRouting ? normalizeCodexRouting(profile.codexRouting) : undefined,
     codexReasoningEffort:
       typeof profile.codexReasoningEffort === 'string'
       && ['default', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(profile.codexReasoningEffort)

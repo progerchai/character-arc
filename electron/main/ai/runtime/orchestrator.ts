@@ -10,6 +10,7 @@ import type {
   ChapterPostGenerationTaskPayload,
   ChapterStateWarningsPayload
 } from '../shared-types'
+import { normalizeTaskSettings } from '../codex-task-settings'
 import { normalizeSettings, validateSettings, resolveMaxTokens, applyReasoningSafeFloor, shouldOmitMaxTokens, AGENT_TASK_WHITELIST } from '../settings'
 import { getTaskHandler } from '../tasks'
 import { getStructuredTaskSchema } from '../tasks/object-schemas'
@@ -86,7 +87,7 @@ export async function runAiTask(
   const handler = getTaskHandler(task.task)
   // 白名单内的任务直接尝试走 agent loop，不预判 provider 能力。
   // 如果模型不支持 tool_use，运行时会抛错，在 catch 中降级或提示用户。
-  const settingsForRouting = normalizeSettings(task.settings)
+  const settingsForRouting = normalizeTaskSettings(task.settings, task.task, task.context)
   // 需要产出知识文档的任务必须经过宿主工具桥，纯文本回复无法生成文档。
   const knowledgeTask = task.task === 'reference-deep-analyze' || task.task === 'style-fingerprint-extract'
   const usesAgentRoute = AGENT_TASK_WHITELIST.has(task.task)
@@ -206,7 +207,7 @@ export async function runAiTask(
       const chIdx = Number(task.context.chapterIndex ?? task.context.chapterSortOrder ?? 0)
 
       if (finalContent.length > 50) {
-        schedulePostGenerationPipeline(settings, projectId, chIdx, chapterId, finalContent, task.context)
+        schedulePostGenerationPipeline(normalizeTaskSettings(task.settings, 'state-backfill'), projectId, chIdx, chapterId, finalContent, task.context)
       }
     }
 
@@ -283,7 +284,7 @@ export async function streamAiTask(
     throw new Error('当前流式输出仅支持章节创作助理、章节初稿、章节备忘、章节审计和章节修复。')
   }
 
-  const settings = normalizeSettings(task.settings)
+  const settings = normalizeTaskSettings(task.settings, task.task, task.context)
   validateSettings(settings)
   const startedAt = new Date().toISOString()
   const clientKey = task.clientKey
@@ -370,7 +371,7 @@ export async function streamAiTask(
       const chapterId = String(task.context.chapterId ?? '').trim()
       const chIdx = Number(task.context.chapterIndex ?? task.context.chapterSortOrder ?? 0)
       if (finalContent.length > 50) {
-        schedulePostGenerationPipeline(settings, projectId, chIdx, chapterId, finalContent, task.context)
+        schedulePostGenerationPipeline(normalizeTaskSettings(task.settings, 'state-backfill'), projectId, chIdx, chapterId, finalContent, task.context)
       }
     }
 

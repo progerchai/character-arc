@@ -47,6 +47,7 @@ export function buildRunMeta(
     clientKey,
     provider: settings.provider,
     model: settings.model,
+    ...(settings.codexSelection ? { codexSelection: settings.codexSelection } : {}),
     status,
     startedAt,
     finishedAt,

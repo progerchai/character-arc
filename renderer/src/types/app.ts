@@ -668,6 +668,7 @@ export interface AiRunUsage {
 
 /** AI 调用运行记录 */
 export interface AiRunRecord {
+  codexSelection?: import('@shared/codex-routing').CodexSelection
   modelRequests?: import('@shared/ai-model-request').AiModelRequestTrace[]
   /** 运行记录唯一标识 */
   id: string
@@ -894,6 +895,7 @@ export interface CharacterArcExportEnvelope {
 
 /** 应用全局设置 */
 export interface AiProfile {
+  codexRouting?: import('@shared/codex-routing').CodexRouting
   id: string
   name: string
   provider: string

@@ -205,3 +205,137 @@ test('Codex 只在提交前兼容回退，提交后遇到错误、断线均不�
   await assert.rejects(run('failed'), /failed turn/)
   await assert.rejects(run('disconnect'), /断开/)
 })
+
+const { normalizeTaskSettings, resolveCodexGroup } = await import('./codex-task-settings.ts')
+const { normalizeCodexRouting } = await import('../../shared/codex-routing.ts')
+
+function withRouting(rules = {}) {
+  return {
+    ...codexSettings, model: 'manual', codexReasoningEffort: 'xhigh', activeAiProfileId: 'local',
+    aiProfiles: [
+      { ...codexSettings, name: '其他配置', id: 'other', model: 'other' },
+      { ...codexSettings, name: '本机', id: 'local', model: 'manual', codexReasoningEffort: 'xhigh',
+        codexRouting: normalizeCodexRouting({ enabled: true, rules }) }
+    ]
+  }
+}
+
+test('Codex 自动分配为每个子任务单独选择模型与推理强度，保留顶部选择', () => {
+  const raw = withRouting()
+  const original = structuredClone(raw)
+  for (const [task, group, model, effort] of [
+    ['outline-item', 'plan', 'gpt-6.3-astra', 'high'],
+    ['character-card', 'setting', 'gpt-6.3-astra', 'medium'],
+    ['chapter-first-draft', 'draft', 'gpt-6.3-astra', 'medium'],
+    ['premise-enhance', 'polish', 'gpt-6.2-sol', 'low'],
+    ['chapter-repair', 'audit', 'gpt-6.3-astra', 'high'],
+    ['state-backfill', 'summary', 'gpt-6.2-sol', 'low'],
+    ['assistant-intent', 'chat', 'manual', 'xhigh']
+  ]) {
+    const selected = normalizeTaskSettings(raw, task)
+    assert.equal(selected.model, model)
+    assert.equal(selected.codexReasoningEffort, effort)
+    assert.deepEqual(selected.codexSelection, { group, effort })
+    assert.equal(selected.aiProfiles, undefined)
+    const args = buildCodexExecArgs(selected)
+    assert.ok(args.includes(model))
+    assert.ok(args.includes('model_reasoning_effort="' + effort + '"'))
+  }
+  assert.deepEqual(raw, original)
+})
+
+test('Codex 旧配置、手动模式、非 Codex、非当前配置和封面不改变选择', () => {
+  const raw = withRouting()
+  for (const settings of [codexSettings, { ...raw, provider: 'openai' }, { ...raw, activeAiProfileId: 'other' },
+    { ...raw, activeAiProfileId: 'missing' }]) {
+    assert.deepEqual(normalizeTaskSettings(settings, 'chapter-audit'), normalizeSettings(settings))
+  }
+  assert.deepEqual(normalizeTaskSettings(raw, 'cover-generate'), normalizeSettings(raw))
+  raw.aiProfiles[1].codexRouting.enabled = false
+  assert.deepEqual(normalizeTaskSettings(raw, 'chapter-audit'), normalizeSettings(raw))
+})
+
+test('Codex 允许独立跟随模型或强度、使用 CLI 默认，并修复非法选项', () => {
+  const raw = withRouting({
+    draft: { model: ' custom ', effort: 'inherit' },
+    plan: { model: 'inherit', effort: 'low' },
+    audit: { model: 'default', effort: 'default' },
+    polish: { model: '--bad', effort: 'invalid' }
+  })
+  for (const [task, model, effort] of [
+    ['chapter-first-draft', 'custom', 'xhigh'], ['outline-batch', 'manual', 'low'],
+    ['chapter-audit', 'default', 'default'], ['chapter-humanize', 'gpt-6.2-sol', 'low']
+  ]) {
+    const selected = normalizeTaskSettings(raw, task)
+    assert.equal(selected.model, model)
+    assert.equal(selected.codexReasoningEffort, effort)
+  }
+  const args = buildCodexExecArgs(normalizeTaskSettings(raw, 'chapter-audit'))
+  assert.ok(!args.includes('--model') && !args.some(arg => arg.startsWith('model_reasoning_effort=')))
+})
+
+test('Codex 助手优先使用显式快捷操作，再参考意图、阶段与用户请求', () => {
+  const route = context => resolveCodexGroup('chapter-assistant', context)
+  assert.equal(route({ quickAction: 'chapter-assistant-v2:polish:with-selection', stageId: 'draft' }), 'polish')
+  assert.equal(route({ quickAction: 'diagnose' }), 'audit')
+  assert.equal(route({ quickAction: 'continue' }), 'draft')
+  assert.equal(route({ quickAction: '改写', userPrompt: '检查逻辑后再写' }), 'polish')
+  assert.equal(route({ quickAction: '续写', userPrompt: '根据大纲' }), 'draft')
+  assert.equal(route({ quickAction: 'assistant-v2:continue', userPrompt: '检查伏笔' }), 'audit')
+  assert.equal(route({ quickAction: 'assistant-v2:continue', userPrompt: '完善大纲' }), 'plan')
+  assert.equal(route({ quickAction: '问答', userPrompt: '请勿直接改写。\n\n原始用户请求：\n你好' }), 'chat')
+  assert.equal(route({ intent: 'audit', stageId: 'setting' }), 'audit')
+  assert.equal(route({ stageId: 'setting' }), 'setting')
+  assert.equal(route({ userPrompt: '帮我改写选区，去 AI 味' }), 'polish')
+  assert.equal(route({ userPrompt: '生成摘要' }), 'summary')
+  assert.equal(route({ userPrompt: '这部小说的大纲怎么样' }), 'plan')
+  assert.equal(route({ userPrompt: '你好' }), 'chat')
+  assert.equal(resolveCodexGroup('assistant-intent', { userPrompt: '润色' }), 'chat')
+  assert.equal(resolveCodexGroup('catalog-batch', { mode: 'inspiration' }), 'plan')
+  assert.equal(resolveCodexGroup('chapter-first-draft', { userPrompt: '大纲' }), 'draft')
+})
+
+test('Codex 本机模型列表隐藏不可见项并提供每个模型的推理强度', async () => {
+  const { parseCodexModels } = await import('./codex-cli.ts')
+  const models = parseCodexModels('models\n' + JSON.stringify({ models: [
+    { slug: 'private', visibility: 'hide' },
+    { slug: 'listed', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }] }
+  ] }))
+  assert.deepEqual(models.map(model => model.id), ['default', 'listed'])
+  assert.deepEqual(models[1].efforts, ['low', 'medium'])
+  assert.equal(parseCodexModels('invalid'), null)
+})
+
+test('Codex 任务配置与调用日志写入工作区，关闭重开后仍可使用', async t => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const ws = await import('../workspace-store.ts')
+  const { buildRunMeta } = await import('./runtime/run-meta.ts')
+  const dir = await mkdtemp(join(tmpdir(), 'arc-routing-'))
+  const previous = process.env.CHARACTERARC_WORKSPACE_DIR
+  process.env.CHARACTERARC_WORKSPACE_DIR = dir
+  t.after(async () => {
+    ws.closeWorkspaceDbForRollback()
+    if (previous === undefined) delete process.env.CHARACTERARC_WORKSPACE_DIR
+    else process.env.CHARACTERARC_WORKSPACE_DIR = previous
+    await rm(dir, { recursive: true, force: true })
+  })
+  const db = await ws.ensureWorkspaceDb()
+  const raw = withRouting({ draft: { model: 'custom', effort: 'high' } })
+  ws.writeAppSettingsRow(db, raw, { theme: 'ocean', selectedProjectId: '' })
+  const snapshot = ws.readWorkspaceSnapshot(db)
+  const selected = normalizeTaskSettings(snapshot.appSettings, 'chapter-first-draft')
+  const now = new Date().toISOString()
+  const run = buildRunMeta('chapter-first-draft', '', undefined, selected, 'success', now, now,
+    { totalTokens: 42 }, [], [], false, '测试', '')
+  snapshot.aiRuns = [{ ...run, id: 'test-id' }]
+  ws.writeWorkspaceSnapshot(db, snapshot)
+  ws.closeWorkspaceDbForRollback()
+  const saved = ws.readWorkspaceSnapshot(await ws.ensureWorkspaceDb())
+  assert.deepEqual(saved.appSettings.aiProfiles[1].codexRouting, raw.aiProfiles[1].codexRouting)
+  assert.equal(saved.appSettings.model, 'manual')
+  assert.equal(saved.aiRuns[0].model, 'custom')
+  assert.deepEqual(saved.aiRuns[0].codexSelection, { group: 'draft', effort: 'high' })
+  assert.deepEqual(saved.aiRuns[0].usage, { totalTokens: 42 })
+})

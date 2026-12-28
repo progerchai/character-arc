@@ -17,6 +17,7 @@ const DEFAULT_CODEX_MODELS = ['default', 'gpt-5.5', 'gpt-5.4-mini']
 export type CodexCliModel = {
   id: string
   ownedBy: string | null
+  efforts?: string[]
 }
 
 export type CodexCliResult = {
@@ -482,17 +483,23 @@ export async function testCodexCliConnection(settings: AppSettings): Promise<voi
   if (result.exitCode !== 0) throw classifyRunError(result.stderr || result.stdout)
 }
 
-function parseCodexModels(stdout: string): CodexCliModel[] | null {
+export function parseCodexModels(stdout: string): CodexCliModel[] | null {
   const jsonStart = stdout.indexOf('{')
   if (jsonStart < 0) return null
   try {
     const payload = JSON.parse(stdout.slice(jsonStart)) as { models?: Array<Record<string, unknown>> }
     if (!Array.isArray(payload.models)) return null
-    const ids = payload.models
-      .map((item) => String(item.slug ?? item.id ?? '').trim())
-      .filter(Boolean)
-    if (ids.length === 0) return null
-    return ['default', ...new Set(ids)].map((id) => ({ id, ownedBy: 'codex-cli' }))
+    const models = new Map<string, CodexCliModel>()
+    for (const item of payload.models) {
+      if (!item || item.visibility === 'hide') continue
+      const id = String(item.slug ?? item.id ?? '').trim()
+      if (!id || id === 'default') continue
+      const efforts = Array.isArray(item.supported_reasoning_levels)
+        ? item.supported_reasoning_levels.map(level => String(level?.effort ?? '')).filter(Boolean)
+        : undefined
+      models.set(id, { id, ownedBy: 'codex-cli', efforts })
+    }
+    return models.size ? [{ id: 'default', ownedBy: 'codex-cli' }, ...models.values()] : null
   } catch {
     return null
   }

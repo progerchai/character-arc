@@ -13,6 +13,7 @@ import { fetchCodexCliModels } from '../codex-cli'
 export interface FetchedModel {
   id: string
   ownedBy: string | null
+  efforts?: string[]
 }
 
 /** 获取模型列表的超时时间（毫秒） */

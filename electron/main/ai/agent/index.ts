@@ -6,7 +6,8 @@ import type {
   AiTaskPayload,
   AiTaskResponse
 } from '../shared-types'
-import { normalizeSettings, validateSettings, resolveMaxTokens, shouldOmitMaxTokens } from '../settings'
+import { normalizeTaskSettings } from '../codex-task-settings'
+import { validateSettings, resolveMaxTokens, shouldOmitMaxTokens } from '../settings'
 import { getTaskHandler } from '../tasks'
 import { getAllSkills, getSkillById, isSkillAllowedByPolicy, resolveSkillEnabledOverrides, resolveTaskSkills } from '../skills'
 import { addAiRunUsage, aiGenerateTextWithUsage } from '../generate'
@@ -57,7 +58,7 @@ export async function runAgentTask(
   signal?: AbortSignal
 ): Promise<AiTaskResponse> {
   signal?.throwIfAborted()
-  const settings = normalizeSettings(task.settings)
+  const settings = normalizeTaskSettings(task.settings, task.task, task.context)
   validateSettings(settings)
   const startedAt = new Date().toISOString()
   const chapterId = String(task.context.chapterId ?? '').trim() || undefined

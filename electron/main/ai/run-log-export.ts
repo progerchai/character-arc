@@ -79,7 +79,7 @@ export function captureAiTaskRequests(getDb: () => DatabaseSync | null, settings
 export function buildAiRunExport(db: DatabaseSync, run: WorkspaceAiRunRecord) {
   const log = {
     id: run.id, projectId: run.projectId, chapterId: run.chapterId, task: run.task,
-    provider: run.provider, model: run.model, status: run.status, startedAt: run.startedAt,
+    provider: run.provider, model: run.model, codexSelection: run.codexSelection, status: run.status, startedAt: run.startedAt,
     finishedAt: run.finishedAt, durationMs: run.durationMs, usage: run.usage,
     modelRequests: run.modelRequests, toolCalls: run.toolCalls, usedKnowledge: run.usedKnowledge,
     repairTriggered: run.repairTriggered, error: run.error, responsePreview: run.responsePreview

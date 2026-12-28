@@ -456,7 +456,7 @@ declare global {
       }>
       fetchModels: (settings: unknown) => Promise<{
         success: boolean
-        result?: Array<{ id: string; ownedBy: string | null }>
+        result?: Array<{ id: string; ownedBy: string | null; efforts?: string[] }>
         error?: string
       }>
       fetchImageModels: (settings: unknown) => Promise<{

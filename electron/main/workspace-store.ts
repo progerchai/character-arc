@@ -2047,7 +2047,7 @@ export function writeWorkspaceSnapshot(db: DatabaseSync, payload: WorkspacePaylo
         typeof run.durationMs === 'number' ? Math.max(0, Math.round(run.durationMs)) : null,
         JSON.stringify(run.usedKnowledge ?? []),
         JSON.stringify(run.toolCalls ?? []),
-        JSON.stringify({ ...run.usage, modelRequests: run.modelRequests }),
+        JSON.stringify({ ...run.usage, modelRequests: run.modelRequests, codexSelection: run.codexSelection }),
         run.repairTriggered ? 1 : 0,
         run.error ?? '',
         run.responsePreview ?? '',
@@ -2148,9 +2148,9 @@ export function writeWorkspaceSnapshot(db: DatabaseSync, payload: WorkspacePaylo
   }
 }
 
-function readAiRunMetrics(value: string): Pick<WorkspaceAiRunRecord, 'usage' | 'modelRequests'> {
-  const { modelRequests, ...usage } = parseJson<NonNullable<WorkspaceAiRunRecord['usage']> & Pick<WorkspaceAiRunRecord, 'modelRequests'>>(value, {}) ?? {}
-  return { usage, modelRequests: Array.isArray(modelRequests) ? modelRequests : undefined }
+function readAiRunMetrics(value: string): Pick<WorkspaceAiRunRecord, 'usage' | 'modelRequests' | 'codexSelection'> {
+  const { modelRequests, codexSelection, ...usage } = parseJson<NonNullable<WorkspaceAiRunRecord['usage']> & Pick<WorkspaceAiRunRecord, 'modelRequests' | 'codexSelection'>>(value, {}) ?? {}
+  return { usage, codexSelection, modelRequests: Array.isArray(modelRequests) ? modelRequests : undefined }
 }
 
 function parseJson<T>(value: string | undefined, fallback: T): T {

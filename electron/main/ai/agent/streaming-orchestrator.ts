@@ -1,5 +1,6 @@
 import type { AiAgentStreamHandlers, AiKnowledgeDocumentDraft, AiTaskKnowledgeContext, AiTaskPayload, AiTaskResponse } from '../shared-types'
-import { normalizeSettings, validateSettings, resolveMaxTokens, shouldOmitMaxTokens } from '../settings'
+import { normalizeTaskSettings } from '../codex-task-settings'
+import { validateSettings, resolveMaxTokens, shouldOmitMaxTokens } from '../settings'
 import { getTaskHandler } from '../tasks'
 import { resolveTaskSkills, resolveSkillEnabledOverrides, isSkillAllowedByPolicy, getSkillById, getAllSkills } from '../skills'
 import { buildPromptInput } from '../runtime/context-builder'
@@ -61,7 +62,7 @@ export async function runStreamingAgentTask(
   signal: AbortSignal,
   knowledgeContext?: AiTaskKnowledgeContext
 ): Promise<AiTaskResponse> {
-  const settings = normalizeSettings(task.settings)
+  const settings = normalizeTaskSettings(task.settings, task.task, task.context)
   validateSettings(settings)
   const startedAt = new Date().toISOString()
   const chapterId = String(task.context.chapterId ?? '').trim() || undefined

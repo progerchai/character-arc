@@ -1,3 +1,4 @@
+import { normalizeCodexRouting, type CodexRouting, type CodexSelection } from '../shared/codex-routing'
 import type { ReferenceStyleMetric } from './referenceAnalysis'
 import type { SkillUsePolicy } from '../shared/assistant-runtime'
 import { normalizeChapterOrder } from '../shared/chapter-order'
@@ -65,6 +66,7 @@ export type WorkspaceAiRunKnowledgeItem = {
 export type WorkspaceAiRunStatus = 'running' | 'success' | 'error' | 'canceled'
 
 export type WorkspaceAiRunRecord = {
+  codexSelection?: CodexSelection
   modelRequests?: import('../shared/ai-model-request').AiModelRequestTrace[]
   id: string
   projectId: string
@@ -349,6 +351,7 @@ export type WorkspacePayload = {
       model: string
       apiProtocol?: 'auto' | 'openai-responses' | 'openai-chat' | 'anthropic'
       codexCliPath?: string
+      codexRouting?: CodexRouting
       codexReasoningEffort?: 'default' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra'
       temperature?: number
       topP?: number
@@ -543,6 +546,7 @@ export function normalizeAppSettings(
           apiProtocol: normalizeApiProtocol(item.apiProtocol),
           codexCliPath: typeof item.codexCliPath === 'string' ? item.codexCliPath.trim() : '',
           codexReasoningEffort: normalizeCodexReasoningEffort(item.codexReasoningEffort),
+          codexRouting: item.codexRouting ? normalizeCodexRouting(item.codexRouting) : undefined,
           temperature:
             typeof item.temperature === 'number' && Number.isFinite(item.temperature)
               ? Math.min(2, Math.max(0, item.temperature))

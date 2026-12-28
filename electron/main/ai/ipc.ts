@@ -17,7 +17,7 @@ import { runSpiralBootstrap } from './spiral'
 import type { SpiralBootstrapInput } from './spiral'
 import { formatAiErrorMessage } from './error-message'
 import { testProxyConnection } from './proxy-fetch'
-import { normalizeSettings } from './settings'
+import { normalizeTaskSettings } from './codex-task-settings'
 import { isCodexCliProvider, shouldTryStreamingAgent } from '@shared/ai-provider-catalog'
 
 /**
@@ -141,7 +141,7 @@ export function registerAiIpcHandlers(injectedDeps: AiIpcDeps): void {
       const controller = new AbortController()
       const knowledgeContext = retrieveKnowledgeContext(payload, deps!.getLatestWorkspaceSnapshot() as Parameters<typeof retrieveKnowledgeContext>[1])
       activeAiStreams.set(streamId, controller)
-      const normalizedSettings = normalizeSettings(payload.settings)
+      const normalizedSettings = normalizeTaskSettings(payload.settings, payload.task, payload.context)
 
       const shouldTryAgent = shouldTryStreamingAgent(
         payload.task,
@@ -289,7 +289,7 @@ export function registerAiIpcHandlers(injectedDeps: AiIpcDeps): void {
       let streamedContent = ''
       void (async () => {
         try {
-          const normalizedSettings = normalizeSettings(payload.settings)
+          const normalizedSettings = normalizeTaskSettings(payload.settings, payload.task, payload.context)
           if (!isCodexCliProvider(normalizedSettings.provider)) {
             try {
               const result = await runStreamingAgentTask(
