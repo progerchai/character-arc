@@ -1,12 +1,13 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { constants as fsConstants, accessSync, existsSync, statSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { delimiter, dirname, extname, join } from 'node:path'
+import { basename, delimiter, dirname, extname, join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
 import type { TurnImageAttachment } from '@shared/assistant-runtime'
 import type { AiRunUsage, AppSettings, AiStreamHandlers, PromptPair } from './shared-types'
 import { normalizeProxyUrl } from './proxy-fetch'
+import { CodexAppServer } from './codex-app-server'
 
 const CODEX_MODEL_DISCOVERY_TIMEOUT_MS = 15_000
 const CODEX_COMMAND_TIMEOUT_MS = 15_000
@@ -137,7 +138,7 @@ export function resolveCodexCommand(settings: AppSettings): CodexCommand {
   return { program: 'codex', prefixArgs: [] }
 }
 
-function buildCodexEnvironment(settings: AppSettings): NodeJS.ProcessEnv {
+function buildCodexEnvironment(settings: Pick<AppSettings, 'proxyUrl'>): NodeJS.ProcessEnv {
   const env = { ...process.env }
   const proxyUrl = settings.proxyUrl?.trim() ? normalizeProxyUrl(settings.proxyUrl) : ''
   if (proxyUrl) {
@@ -147,6 +148,33 @@ function buildCodexEnvironment(settings: AppSettings): NodeJS.ProcessEnv {
     env.https_proxy = proxyUrl
   }
   return env
+}
+
+const servers = new Map<string, CodexAppServer>()
+let quitting = false
+
+function sharedServer(command: CodexCommand, env: NodeJS.ProcessEnv): CodexAppServer {
+  const key = JSON.stringify([command.program, command.prefixArgs, env.HTTPS_PROXY, env.HTTP_PROXY])
+  const existing = servers.get(key)
+  if (existing) return existing
+  const server = new CodexAppServer(command.program, command.prefixArgs, env, () => servers.delete(key))
+  servers.set(key, server)
+  return server
+}
+
+// 只预热用户已选中的 ChatGPT 内置 CLI，不在启动时执行外部配置的任意命令。
+export async function warmCodexCli(settings: Pick<AppSettings, 'provider' | 'codexCliPath' | 'proxyUrl'>): Promise<void> {
+  const program = settings.codexCliPath?.trim()
+  if (quitting || process.platform !== 'darwin' || settings.provider !== 'codex-cli') return
+  if (program !== '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
+    && program !== '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex') return
+  const server = sharedServer({ program, prefixArgs: [] }, buildCodexEnvironment(settings))
+  await server.warm()
+}
+
+export function shutdownCodexCli(): void {
+  quitting = true
+  for (const server of servers.values()) server.close()
 }
 
 function buildCodexPrompt(settings: AppSettings, prompt: PromptPair): string {
@@ -300,7 +328,7 @@ export function parseCodexJsonLine(
   return itemType === 'agent_message' ? { text } : {}
 }
 
-/** 通过 Codex CLI 完成一次生成；JSONL 事件会映射到现有流式回调。 */
+/** macOS 复用 app-server，独立 exec 保留给旧版 CLI、包装脚本和其他平台。 */
 export async function runCodexCli(
   settings: AppSettings,
   prompt: PromptPair,
@@ -310,10 +338,27 @@ export async function runCodexCli(
   const command = resolveCodexCommand(settings)
   const tempImages = await materializeCodexImages(options.images)
   try {
+    options.signal?.throwIfAborted()
+    const env = buildCodexEnvironment(settings)
+    const text = buildCodexPrompt(settings, prompt)
+    if (process.platform === 'darwin' && basename(command.program) === 'codex' && !quitting) {
+      const model = settings.model?.trim()
+      const effort = settings.codexReasoningEffort
+      const result = await sharedServer(command, env).generate({
+        text,
+        model: !model || model.toLowerCase() === 'default' ? undefined : model,
+        effort: effort === 'default' ? undefined : effort,
+        imagePaths: tempImages.paths,
+        signal: options.signal,
+        handlers: options.handlers
+      })
+      if (result) return result
+    }
+    if (quitting || options.signal?.aborted) throw makeAbortError()
     const args = [...command.prefixArgs, ...buildCodexExecArgs(settings, tempImages.paths)]
     const child = spawn(command.program, args, {
       cwd: tmpdir(),
-      env: buildCodexEnvironment(settings),
+      env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
     }) as ChildProcessWithoutNullStreams
@@ -345,12 +390,21 @@ export async function runCodexCli(
     child.on('error', (error) => finishReject(classifySpawnError(error)))
     child.stderr.on('data', (chunk) => { stderr = appendCaptured(stderr, chunk) })
     lines.on('line', (line) => {
+      if (settled) return
       const parsed = parseCodexJsonLine(line, options.handlers)
       if (parsed.text) {
         fullText += parsed.text
         options.handlers?.onTextDelta(parsed.text)
       }
-      if (parsed.usage) usage = parsed.usage
+      // usage 只出现在 turn.completed；macOS 上进程退出清理可能再耗时数十秒。
+      if (parsed.usage) {
+        usage = parsed.usage
+        if (fullText.trim() && !eventError && !options.signal?.aborted) {
+          settled = true
+          cleanup()
+          resolve({ text: fullText, usage })
+        }
+      }
       if (parsed.error) eventError = parsed.error
     })
     child.on('close', (exitCode) => {
@@ -371,7 +425,7 @@ export async function runCodexCli(
     })
 
     child.stdin.on('error', (error) => finishReject(classifyRunError(String(error))))
-    child.stdin.end(buildCodexPrompt(settings, prompt))
+    child.stdin.end(text)
     })
   } finally {
     if (tempImages.directory) {

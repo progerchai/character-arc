@@ -12,6 +12,7 @@ import type {
   ReferenceStyleChunkResult
 } from './ai/shared-types'
 import { registerAiIpcHandlers } from './ai/ipc'
+import { shutdownCodexCli, warmCodexCli } from './ai/codex-cli'
 import { type ReferenceNovelLocalContext } from './referenceAnalysis'
 import { registerMainIpcHandlers } from './register-main-ipc'
 import {
@@ -84,8 +85,17 @@ let latestWorkspaceSnapshot: WorkspacePayload | null = null
 
 const windowManager = createWindowManager()
 
+function warmWritingAssistant(): void {
+  if (!latestWorkspaceSnapshot?.appSettings) return
+  void warmCodexCli(latestWorkspaceSnapshot.appSettings).catch(() => {
+    console.warn('[codex] 预热未完成，将在首次生成时重新连接。')
+  })
+}
+
 function updateLatestWorkspaceSnapshot(payload: WorkspacePayload | null): void {
+  const firstLoad = !latestWorkspaceSnapshot
   latestWorkspaceSnapshot = payload
+  if (firstLoad) warmWritingAssistant()
 }
 
 function updateLatestAppSettings(
@@ -732,6 +742,7 @@ app.whenReady().then(async () => {
   if (upgrade.blocked) return
 
   const mainWindow = windowManager.createMainWindow()
+  mainWindow.on('focus', warmWritingAssistant)
   windowManager.registerBossKey()
   mainWindow.webContents.once('did-finish-load', () => {
     setImmediate(() => {
@@ -760,6 +771,7 @@ app.whenReady().then(async () => {
 })
 
 app.on('before-quit', () => {
+  shutdownCodexCli()
   const db = getWorkspaceDbIfInitialized()
   if (!db || !latestWorkspaceSnapshot) {
     return
