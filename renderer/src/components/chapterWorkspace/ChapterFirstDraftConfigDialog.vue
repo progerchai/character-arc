@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { CircleHelp } from 'lucide-vue-next'
-import { NButton, NCheckbox, NCheckboxGroup, NInputNumber, NInput, NModal, NSelect, NSwitch, NTag, NTooltip } from 'naive-ui'
+import { BookOpen, CircleAlert, CircleHelp, Feather, Library, ListChecks, Sparkles, X } from 'lucide-vue-next'
+import { NButton, NCheckbox, NCheckboxGroup, NInputNumber, NInput, NModal, NSelect, NSwitch, NTooltip } from 'naive-ui'
 import { buildChapterReferencePreview, buildOutlineItemContext } from '@/features/ai/chapterAssistantContext'
 import { getChapterPreviewText, getPlainTextFromEditorContent } from '@/features/chapters/editorContent'
 import { useAppStore } from '@/stores/app'
 import { parseChapterWordTarget } from '@/features/chapters/wordTarget'
 import type { NovelWorkflowStageId, ProjectSkillItem } from '@/types/app'
+import FirstDraftContextPreview from './FirstDraftContextPreview.vue'
 import {
   createDefaultFirstDraftSteps,
   FIRST_DRAFT_STEP_DEFINITIONS,
@@ -28,6 +29,7 @@ const appStore = useAppStore()
 const chapter = computed(() => appStore.selectedChapter)
 const project = computed(() => appStore.currentProject)
 
+const panel = ref<'context' | 'workflow' | 'references'>('context')
 const targetWordCount = ref(3000)
 const selectedRefIds = ref<string[]>([])
 const userPrompt = ref('')
@@ -121,8 +123,9 @@ const skillModeOptions: Array<{ label: string; value: FirstDraftSkillMode }> = [
 const activeStep = computed(() =>
   FIRST_DRAFT_STEP_DEFINITIONS.find((step) => step.id === expandedStepId.value) ?? FIRST_DRAFT_STEP_DEFINITIONS[1]
 )
-const hasInvalidSkillSelection = computed(() =>
-  FIRST_DRAFT_STEP_DEFINITIONS.some((definition) => {
+const enabledStepCount = computed(() => FIRST_DRAFT_STEP_DEFINITIONS.filter(step => steps[step.id].enabled).length)
+const invalidStep = computed(() =>
+  FIRST_DRAFT_STEP_DEFINITIONS.find((definition) => {
     const step = steps[definition.id]
     return step.enabled && step.skillMode === 'only' && step.skillIds.length === 0
   })
@@ -179,22 +182,11 @@ const contextPreview = computed(() => {
   })
 })
 
-const contextStats = computed(() => [
-  { label: '角色', value: contextPreview.value.counts.characters },
-  { label: '组织', value: contextPreview.value.counts.organizations },
-  { label: '设定', value: contextPreview.value.counts.worldviewEntries },
-  { label: '关系', value: contextPreview.value.counts.characterRelationships },
-  { label: '归属', value: contextPreview.value.counts.organizationMemberships }
-])
-
-const previewRelationships = computed(() => contextPreview.value.characterRelationships.slice(0, 4))
-const previewMemberships = computed(() => contextPreview.value.organizationMemberships.slice(0, 4))
-const hasContextPreviewData = computed(() =>
-  contextPreview.value.characters.length > 0
-  || contextPreview.value.organizations.length > 0
-  || contextPreview.value.worldviewEntries.length > 0
-  || Boolean(contextPreview.value.currentOutlineItem)
-)
+function showInvalidStep(): void {
+  if (!invalidStep.value) return
+  expandedStepId.value = invalidStep.value.id
+  panel.value = 'workflow'
+}
 
 function getSkillModeText(stepId: FirstDraftStepId): string {
   const step = steps[stepId]
@@ -279,6 +271,7 @@ watch(() => props.show, (visible) => {
     isLoadingProjectSkills.value = false
     return
   }
+  panel.value = 'context'
   targetWordCount.value = parseChapterWordTarget(chapter.value?.wordTarget) || 3000
   selectedRefIds.value = [...(project.value?.selectedReferenceWorkIds ?? [])]
   userPrompt.value = ''
@@ -318,197 +311,110 @@ function handleConfirm(): void {
 </script>
 
 <template>
-  <n-modal
-    :show="show"
-    preset="card"
-    title="生成初稿配置"
-    :style="{ width: 'min(920px, 94vw)' }"
-    :mask-closable="true"
-    :closable="true"
-    :bordered="false"
-    @close="$emit('cancel')"
-    @mask-click="$emit('cancel')"
-  >
-    <div class="config-form arc-scrollbar">
-      <div class="overview-grid">
-        <section class="config-section compact-panel">
-          <div>
-            <label class="section-label">目标字数</label>
-            <p class="section-hint">正文生成会按这个目标控制篇幅。</p>
+  <n-modal :show="show" @update:show="(visible) => { if (!visible) emit('cancel') }">
+    <div class="draft-dialog" role="dialog" aria-modal="true" aria-label="生成初稿配置">
+      <header class="dialog-header">
+        <span class="title-icon"><Feather :size="20" /></span>
+        <h2>生成初稿配置</h2>
+        <n-button quaternary circle aria-label="关闭" @click="emit('cancel')">
+          <template #icon><X :size="18" /></template>
+        </n-button>
+      </header>
+
+      <div class="dialog-body arc-scrollbar">
+        <div class="overview-grid">
+          <div class="overview-field">
+            <label for="draft-target">目标字数</label>
+            <n-input-number
+              v-model:value="targetWordCount"
+              :input-props="{ id: 'draft-target' }"
+              :min="500"
+              :max="10000"
+              :step="500"
+              button-placement="both"
+              class="target-input"
+            />
           </div>
-          <n-input-number
-            v-model:value="targetWordCount"
-            :min="500"
-            :max="10000"
-            :step="500"
-            size="small"
-          />
+          <div class="overview-field">
+            <label for="draft-instruction">全局补充指令 <span>可选</span></label>
+            <n-input
+              v-model:value="userPrompt"
+              :input-props="{ id: 'draft-instruction' }"
+              type="textarea"
+              :rows="2"
+              :resizable="false"
+              placeholder="例如，加快本章节奏，用对白表现角色之间的冲突。"
+            />
+          </div>
+        </div>
+
+        <div class="panel-switch" role="group" aria-label="初稿配置">
+          <button type="button" :aria-pressed="panel === 'context'" @click="panel = 'context'">
+            <BookOpen :size="16" />本章上下文
+          </button>
+          <button type="button" :aria-pressed="panel === 'workflow'" @click="panel = 'workflow'">
+            <ListChecks :size="17" />生成步骤
+            <span>{{ enabledStepCount }}/{{ FIRST_DRAFT_STEP_DEFINITIONS.length }}</span>
+          </button>
+          <button
+            v-if="referenceWorks.length"
+            type="button"
+            :aria-pressed="panel === 'references'"
+            @click="panel = 'references'"
+          >
+            <Library :size="16" />参考作品
+            <span>{{ selectedRefIds.length }}</span>
+          </button>
+          <n-tooltip v-if="panel === 'context'" trigger="hover">
+            <template #trigger>
+              <button type="button" class="field-help" aria-label="上下文来源说明"><CircleHelp :size="15" /></button>
+            </template>
+            初稿会优先使用从本章、绑定大纲和相邻章节匹配到的资料。
+          </n-tooltip>
+        </div>
+
+        <FirstDraftContextPreview v-show="panel === 'context'" :preview="contextPreview" />
+
+        <section v-if="panel === 'references'" class="references arc-scrollbar">
+          <p>选择要参考的拆书作品。未勾选时，初稿不会参考作品风格。</p>
+          <n-checkbox-group v-model:value="selectedRefIds">
+            <div class="checkbox-list">
+              <n-checkbox v-for="work in referenceWorks" :key="work.id" :value="work.id" :label="work.title" />
+            </div>
+          </n-checkbox-group>
         </section>
 
-        <section class="config-section prompt-panel">
-          <label class="section-label">全局补充指令（可选）</label>
-          <n-input
-            v-model:value="userPrompt"
-            type="textarea"
-            placeholder="如：这章节奏要快、多写对白、强调角色内心冲突..."
-            :rows="3"
-            size="small"
-          />
-        </section>
-      </div>
-
-      <section class="config-section context-preview-panel">
-        <div class="section-title-row">
-          <div>
-            <label class="section-label">本章上下文预览</label>
-            <p class="section-hint">生成初稿会优先带入这些角色、组织、设定和关系；来源包含当前章节、大纲绑定和相邻章节。</p>
-          </div>
-          <div class="context-stat-row">
-            <span v-for="item in contextStats" :key="item.label" class="context-stat">
-              {{ item.label }} {{ item.value }}
-            </span>
-          </div>
-        </div>
-
-        <div v-if="hasContextPreviewData" class="context-preview-grid">
-          <section class="context-preview-block outline-block">
-            <span class="preview-label">当前绑定大纲</span>
-            <strong>{{ contextPreview.currentOutlineItem?.title || '未绑定大纲' }}</strong>
-            <p>{{ contextPreview.currentOutlineItem?.summary || '没有绑定大纲时，会按章节标题、摘要和正文自动匹配上下文。' }}</p>
-            <div v-if="contextPreview.currentOutlineItem?.relatedCharacterNames?.length || contextPreview.currentOutlineItem?.relatedOrganizationNames?.length || contextPreview.currentOutlineItem?.relatedWorldviewTitles?.length" class="outline-linked-tags">
-              <n-tag
-                v-for="name in contextPreview.currentOutlineItem?.relatedCharacterNames ?? []"
-                :key="`character-${name}`"
-                size="small"
-                round
-                type="info"
-              >
-                {{ name }}
-              </n-tag>
-              <n-tag
-                v-for="name in contextPreview.currentOutlineItem?.relatedOrganizationNames ?? []"
-                :key="`organization-${name}`"
-                size="small"
-                round
-                type="warning"
-              >
-                {{ name }}
-              </n-tag>
-              <n-tag
-                v-for="title in contextPreview.currentOutlineItem?.relatedWorldviewTitles ?? []"
-                :key="`worldview-${title}`"
-                size="small"
-                round
-                type="success"
-              >
-                {{ title }}
-              </n-tag>
-            </div>
-          </section>
-
-          <section class="context-preview-block">
-            <span class="preview-label">相关角色</span>
-            <div v-if="contextPreview.characters.length" class="preview-chip-list">
-              <n-tag v-for="item in contextPreview.characters" :key="item.id" size="small" round>
-                {{ item.name }}{{ item.role ? ` · ${item.role}` : '' }}
-              </n-tag>
-            </div>
-            <p v-else class="preview-empty">暂无匹配角色</p>
-          </section>
-
-          <section class="context-preview-block">
-            <span class="preview-label">相关组织</span>
-            <div v-if="contextPreview.organizations.length" class="preview-chip-list">
-              <n-tag v-for="item in contextPreview.organizations" :key="item.id" size="small" round>
-                {{ item.name }}{{ item.type ? ` · ${item.type}` : '' }}
-              </n-tag>
-            </div>
-            <p v-else class="preview-empty">暂无匹配组织</p>
-          </section>
-
-          <section class="context-preview-block">
-            <span class="preview-label">相关设定</span>
-            <div v-if="contextPreview.worldviewEntries.length" class="preview-chip-list">
-              <n-tag v-for="item in contextPreview.worldviewEntries" :key="item.id" size="small" round>
-                {{ item.title }}{{ item.type ? ` · ${item.type}` : '' }}
-              </n-tag>
-            </div>
-            <p v-else class="preview-empty">暂无匹配设定</p>
-          </section>
-
-          <section class="context-preview-block relation-block">
-            <span class="preview-label">关系与归属</span>
-            <div v-if="previewRelationships.length || previewMemberships.length" class="relation-preview-list">
-              <span v-for="item in previewRelationships" :key="`rel-${item.id}`">{{ item.label }}</span>
-              <span v-for="item in previewMemberships" :key="`mem-${item.id}`">{{ item.label }}</span>
-            </div>
-            <p v-else class="preview-empty">暂无匹配关系</p>
-          </section>
-        </div>
-
-        <div v-else class="context-preview-empty">
-          当前项目还没有可用于本章预览的角色、组织或设定。
-        </div>
-      </section>
-
-      <section v-if="referenceWorks.length > 0" class="config-section reference-panel">
-        <div class="section-title-row">
-          <div>
-            <label class="section-label">参考作品（拆书库）</label>
-            <p class="section-hint">勾选的作品风格将注入初稿步骤，不勾选则不参考。</p>
-          </div>
-          <span class="selection-count">{{ selectedRefIds.length }} / {{ referenceWorks.length }}</span>
-        </div>
-        <n-checkbox-group v-model:value="selectedRefIds">
-          <div class="checkbox-list">
-            <n-checkbox v-for="work in referenceWorks" :key="work.id" :value="work.id" :label="work.title" />
-          </div>
-        </n-checkbox-group>
-      </section>
-
-      <section class="config-section workflow-section">
-        <div class="section-title-row">
-          <div>
-            <label class="section-label">生成步骤</label>
-            <p class="section-hint">每一步都可以配置提示词技巧和补充提示词；初稿步骤为必选。</p>
-          </div>
-        </div>
-
-        <div class="workflow-layout">
-          <div class="step-list">
+        <div v-if="panel === 'workflow'" class="workflow-layout">
+          <div class="step-list arc-scrollbar">
             <article
-              v-for="step in FIRST_DRAFT_STEP_DEFINITIONS"
+              v-for="(step, index) in FIRST_DRAFT_STEP_DEFINITIONS"
               :key="step.id"
               class="step-item"
               :class="{ active: expandedStepId === step.id, disabled: !steps[step.id].enabled }"
             >
-              <button type="button" class="step-main" @click="toggleExpanded(step.id)">
-                <span class="step-index">{{ FIRST_DRAFT_STEP_DEFINITIONS.findIndex((item) => item.id === step.id) + 1 }}</span>
+              <button type="button" class="step-main" :aria-pressed="expandedStepId === step.id" @click="toggleExpanded(step.id)">
+                <span class="step-index">{{ index + 1 }}</span>
                 <span class="step-copy">
-                  <span class="step-label">{{ step.label }}</span>
-                  <span class="step-desc">{{ step.description }}</span>
-                  <span class="step-skill-status">{{ getSkillModeText(step.id) }}</span>
+                  <strong>{{ step.label }}</strong>
+                  <span>{{ steps[step.id].enabled ? getSkillModeText(step.id) : '未启用' }}</span>
                 </span>
               </button>
+              <span v-if="step.required" class="required">必选</span>
               <n-switch
+                v-else
                 :value="steps[step.id].enabled"
-                :disabled="step.required"
+                :aria-label="'启用' + step.label"
                 size="small"
                 @update:value="(value) => toggleStep(step.id, value)"
               />
             </article>
           </div>
 
-          <section v-if="activeStep" class="step-detail">
+          <section v-if="activeStep" :key="activeStep.id" class="step-detail arc-scrollbar">
             <div class="step-detail-head">
-              <div>
-                <span class="step-detail-kicker">当前步骤</span>
-                <h3>{{ activeStep.label }}</h3>
-                <p>{{ activeStep.description }}</p>
-              </div>
-              <span class="step-detail-status">{{ getSkillModeText(activeStep.id) }}</span>
+              <h3>{{ activeStep.label }}</h3>
+              <p>{{ activeStep.description }}</p>
             </div>
-
             <div class="step-config">
               <section class="field-block">
                 <div class="field-block-head">
@@ -532,21 +438,21 @@ function handleConfirm(): void {
               <template v-if="steps[activeStep.id].skillMode === 'only'">
                 <section class="field-block">
                   <div class="field-block-head">
-                    <label class="field-label">指定skills</label>
+                    <label class="field-label">指定技巧</label>
                     <div class="field-head-actions">
                       <n-tooltip trigger="hover">
                         <template #trigger>
-                          <button type="button" class="field-help" aria-label="指定skills说明">
+                          <button type="button" class="field-help" aria-label="指定技巧说明">
                             <CircleHelp :size="14" />
                           </button>
                         </template>
-                        工具类 Skill 已隐藏；请至少选择一个，系统只会使用所选 Skill。
+                        请至少选择一个技巧。此步骤仅使用所选技巧。
                       </n-tooltip>
                       <span class="field-count">{{ getSelectedSkills(activeStep.id).length }} 个</span>
                     </div>
                   </div>
                   <div v-if="isLoadingProjectSkills" class="skill-picker-empty">
-                    正在加载可用 skills...
+                    正在加载可用技巧…
                   </div>
                   <div v-else-if="selectableProjectSkills.length > 0" class="skill-picker-list arc-scrollbar">
                     <button
@@ -566,7 +472,7 @@ function handleConfirm(): void {
                     </button>
                   </div>
                   <div v-else class="skill-picker-empty" :class="{ error: projectSkillsLoadError }">
-                    {{ projectSkillsLoadError || '当前项目还没有适合初稿流程手动指定的 skills。' }}
+                    {{ projectSkillsLoadError || '当前项目还没有适合初稿流程手动指定的技巧。' }}
                   </div>
                 </section>
               </template>
@@ -587,12 +493,13 @@ function handleConfirm(): void {
                   v-model:value="steps[activeStep.id].userPrompt"
                   type="textarea"
                   :rows="3"
+                  :input-props="{ 'aria-label': '当前步骤补充提示词' }"
                   size="small"
-                  placeholder="例如：修复时优先保留对白、去 AI 味时不要口语化过度..."
+                  placeholder="例如，尽量保留原有对白，减少旁白。"
                 />
               </section>
 
-              <section class="field-block compact-field-block">
+              <section class="field-block">
                 <div class="field-block-head">
                   <label class="field-label">失败时</label>
                   <n-tooltip trigger="hover">
@@ -614,384 +521,210 @@ function handleConfirm(): void {
             </div>
           </section>
         </div>
-      </section>
-    </div>
-
-    <template #footer>
-      <div class="dialog-footer">
-        <n-button size="small" @click="$emit('cancel')">取消</n-button>
-        <n-button type="primary" size="small" :disabled="hasInvalidSkillSelection" @click="handleConfirm">开始生成</n-button>
       </div>
-    </template>
+
+      <footer class="dialog-footer">
+        <button v-if="invalidStep" class="invalid-step" type="button" @click="showInvalidStep">
+          <CircleAlert :size="16" />请为「{{ invalidStep.label }}」选择技巧
+        </button>
+        <div v-else class="generation-summary">
+          <ListChecks :size="16" />已启用 {{ enabledStepCount }} 个步骤
+          <span v-if="targetWordCount">目标 {{ targetWordCount.toLocaleString('zh-CN') }} 字</span>
+        </div>
+        <n-button @click="emit('cancel')">取消</n-button>
+        <n-button type="primary" :disabled="!!invalidStep" @click="handleConfirm">
+          <template #icon><Sparkles :size="16" /></template>
+          开始生成
+        </n-button>
+      </footer>
+    </div>
   </n-modal>
 </template>
 
 <style scoped>
-.config-form {
-  display: flex;
-  max-height: min(76vh, 760px);
-  flex-direction: column;
-  gap: 14px;
-  overflow-y: auto;
-  padding: 2px 6px 2px 0;
-}
-
-.config-section {
+.draft-dialog {
+  --gutter: 26px;
+  --draft-accent: var(--arc-primary);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  width: min(960px, calc(100vw - 40px));
+  height: min(740px, calc(100dvh - 48px));
+  border-radius: 16px;
+  background: var(--arc-bg-surface);
+  color: var(--arc-text-primary);
+  overflow: hidden;
+  box-shadow: 0 18px 64px rgb(0 0 0 / 18%);
 }
-
+:global(.dark-mode .draft-dialog) {
+  --draft-accent: color-mix(in srgb, var(--arc-primary) 65%, var(--arc-text-primary));
+}
+.dialog-header, .dialog-footer, .generation-summary, .invalid-step, .panel-switch, .panel-switch button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dialog-header, .dialog-footer {
+  flex: none;
+  padding: 16px var(--gutter);
+}
+.dialog-header { padding-bottom: 0; }
+.title-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  background: var(--arc-primary-soft);
+  color: var(--draft-accent);
+  border-radius: 10px;
+}
+h2 { flex: 1; margin: 0; font-size: 19px; line-height: 1.5; font-weight: 650; }
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  padding: 20px var(--gutter);
+}
 .overview-grid {
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
-  gap: 12px;
+  flex: none;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 20px;
 }
-
-.compact-panel,
-.prompt-panel,
-.reference-panel,
-.context-preview-panel,
-.workflow-section {
-  border: 1px solid var(--arc-border, rgba(120, 120, 120, 0.2));
-  border-radius: 8px;
-  background: var(--arc-bg-surface, #fff);
-  padding: 12px;
-}
-
-.compact-panel {
+.overview-field {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: space-between;
-  gap: 14px;
-}
-
-.section-title-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.section-label {
-  color: var(--arc-text-primary, #333);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.section-hint {
-  margin: 2px 0 0;
-  color: var(--arc-text-hint, #999);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.selection-count {
-  flex: 0 0 auto;
-  border: 1px solid var(--arc-border, rgba(120, 120, 120, 0.22));
-  border-radius: 999px;
-  color: var(--arc-text-secondary, #666);
-  font-size: 11px;
-  line-height: 1;
-  padding: 5px 8px;
-}
-
-.context-preview-panel {
-  gap: 12px;
-}
-
-.context-stat-row {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
-.context-stat {
-  border: 1px solid var(--arc-border, rgba(120, 120, 120, 0.22));
-  border-radius: 999px;
-  color: var(--arc-text-secondary, #666);
-  font-size: 11px;
-  line-height: 1;
-  padding: 5px 8px;
-}
-
-.context-preview-grid {
-  display: grid;
-  grid-template-columns: minmax(220px, 1.1fr) repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.context-preview-block {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 7px;
-  border: 1px solid var(--arc-border, rgba(120, 120, 120, 0.16));
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--arc-bg-body, #f8f8f8) 58%, var(--arc-bg-surface, #fff));
-  padding: 10px;
-}
-
-.outline-block,
-.relation-block {
-  grid-row: span 2;
-}
-
-.preview-label {
-  color: var(--arc-text-hint, #999);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.context-preview-block strong {
-  overflow: hidden;
-  color: var(--arc-text-primary, #222);
-  font-size: 13px;
-  line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.context-preview-block p {
-  margin: 0;
-  color: var(--arc-text-secondary, #666);
-  font-size: 12px;
-  line-height: 1.55;
-}
-
-.outline-linked-tags,
-.preview-chip-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.relation-preview-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.relation-preview-list span {
-  overflow: hidden;
-  border-radius: 6px;
-  background: var(--arc-bg-surface, #fff);
-  color: var(--arc-text-secondary, #666);
-  font-size: 12px;
-  line-height: 1.45;
-  padding: 6px 8px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.preview-empty,
-.context-preview-empty {
-  color: var(--arc-text-hint, #999);
-  font-size: 12px;
-}
-
-.context-preview-empty {
-  border: 1px dashed var(--arc-border, rgba(120, 120, 120, 0.28));
-  border-radius: 8px;
-  padding: 14px;
-  text-align: center;
-}
-
-.checkbox-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  max-height: 86px;
-  overflow-y: auto;
-  padding-right: 4px;
-}
-
-.workflow-layout {
-  display: grid;
-  grid-template-columns: minmax(240px, 0.82fr) minmax(0, 1.18fr);
-  gap: 12px;
-  align-items: start;
-}
-
-.step-list {
-  display: flex;
-  flex-direction: column;
   gap: 8px;
-}
-
-.step-item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  border: 1px solid var(--arc-border, rgba(120, 120, 120, 0.25));
-  border-radius: 8px;
-  background: var(--arc-bg-body, rgba(248, 248, 248, 0.72));
-  padding: 9px 10px;
-  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
-}
-
-.step-item.active {
-  border-color: color-mix(in srgb, var(--arc-primary, #6a8cff) 45%, var(--arc-border, rgba(120, 120, 120, 0.25)));
-  background: color-mix(in srgb, var(--arc-primary, #6a8cff) 7%, var(--arc-bg-surface, #fff));
-  box-shadow: inset 3px 0 0 var(--arc-primary, #6a8cff);
-}
-
-.step-item.disabled {
-  opacity: 0.62;
-}
-
-.step-main {
-  display: flex;
-  align-items: flex-start;
   min-width: 0;
-  gap: 10px;
+  grid-template-rows: auto 58px;
+}
+.overview-field label { font-size: 14px; font-weight: 600; }
+.overview-field label span { font-size: 12px; font-weight: 400; margin-left: 4px; color: var(--arc-text-secondary); }
+.overview-field :deep(.n-input) {
+  height: 100%;
+  --n-border-radius: 9px !important;
+  --n-placeholder-color: color-mix(in srgb, var(--arc-text-secondary) 50%, var(--arc-text-hint)) !important;
+}
+.target-input { height: 100%; }
+.target-input :deep(.n-input-wrapper) { align-items: center; }
+.target-input :deep(input) {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: 20px;
+}
+.target-input :deep(.n-button) {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--arc-bg-body);
+}
+.target-input :deep(.n-button:hover) { background: var(--arc-primary-soft); }
+
+.panel-switch {
+  flex: none;
+  gap: 26px;
+  margin: 14px 0 18px;
+  border-bottom: 1px solid var(--arc-border);
+}
+.panel-switch button, .invalid-step {
+  padding: 0;
   border: 0;
   background: transparent;
-  color: inherit;
+  color: var(--arc-text-secondary);
   cursor: pointer;
-  padding: 0;
-  text-align: left;
 }
-
-.step-index {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 999px;
-  background: var(--arc-bg-surface, #fff);
-  color: var(--arc-text-secondary, #666);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.step-copy {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.step-label {
-  color: var(--arc-text-primary, #222);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.step-desc {
-  overflow: hidden;
-  color: var(--arc-text-secondary, #666);
-  font-size: 12px;
-  line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.step-skill-status {
-  width: fit-content;
-  max-width: 100%;
-  overflow: hidden;
-  border: 1px solid var(--arc-border, rgba(120, 120, 120, 0.22));
-  border-radius: 999px;
-  color: var(--arc-text-secondary, #666);
-  font-size: 11px;
-  line-height: 1;
-  padding: 5px 8px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.step-detail {
-  position: sticky;
-  top: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  border: 1px solid var(--arc-border, rgba(120, 120, 120, 0.25));
-  border-radius: 8px;
-  background: var(--arc-bg-body, rgba(248, 248, 248, 0.72));
-  padding: 12px;
-}
-
-.step-detail-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--arc-border, rgba(120, 120, 120, 0.18));
-}
-
-.step-detail-kicker {
-  color: var(--arc-text-hint, #999);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.step-detail-head h3 {
-  margin: 2px 0 4px;
-  color: var(--arc-text-primary, #222);
-  font-size: 16px;
-  line-height: 1.25;
-}
-
-.step-detail-head p {
-  margin: 0;
-  color: var(--arc-text-secondary, #666);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.step-detail-status {
-  flex: 0 0 auto;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--arc-primary, #6a8cff) 10%, transparent);
-  color: var(--arc-primary, #4f6edb);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  padding: 6px 9px;
-}
-
-.step-config {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.field-block {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
+.panel-switch button[aria-pressed] {
   gap: 7px;
-  border: 1px solid var(--arc-border, rgba(120, 120, 120, 0.18));
-  border-radius: 8px;
-  background: var(--arc-bg-surface, #fff);
-  padding: 10px;
+  height: 46px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  font-size: 14px;
+  font-weight: 500;
 }
+.panel-switch button:hover, .panel-switch button[aria-pressed="true"] { color: var(--draft-accent); }
+.panel-switch button[aria-pressed="true"] { border-bottom-color: currentColor; font-weight: 600; }
+.panel-switch span {
+  padding: 1px 7px;
+  background: var(--arc-bg-body);
+  border-radius: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.panel-switch button[aria-pressed="true"] span { background: var(--arc-primary-soft); }
+.panel-switch .field-help { margin-left: auto; cursor: help; }
 
-.field-block-head {
+.context-preview, .references, .workflow-layout { flex: 1; min-height: 0; }
+.references, .step-list, .step-detail { overflow-y: auto; overflow-wrap: anywhere; }
+.references p, .step-detail-head p { color: var(--arc-text-secondary); font-size: 13px; line-height: 1.6; margin: 0; }
+.checkbox-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+.checkbox-list :deep(.n-checkbox) {
+  padding: 12px;
+  border: 1px solid var(--arc-border);
+  border-radius: 8px;
+}
+.checkbox-list :deep(.n-checkbox--checked) { border-color: var(--arc-primary); }
+.workflow-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, .62fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 24px;
+}
+.step-list { display: flex; flex-direction: column; gap: 6px; }
+.step-item, .step-main {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: 6px;
+  gap: 10px;
 }
-
-.compact-field-block {
-  max-width: none;
+.step-item {
+  padding-right: 14px;
+  border-radius: 10px;
+  border: 1px solid transparent;
 }
-
-.field-label {
-  color: var(--arc-text-secondary, #666);
-  font-size: 12px;
+.step-item:hover { background: var(--arc-bg-weak); }
+.step-item.active {
+  border-color: color-mix(in srgb, var(--arc-primary) 25%, var(--arc-border));
+  background: color-mix(in srgb, var(--arc-primary) 6%, var(--arc-bg-surface));
+}
+.step-main {
+  flex: 1;
+  border: 0;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+  color: var(--arc-text-primary);
+  background: transparent;
+  padding: 9px 0 9px 12px;
+}
+.step-index {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--arc-bg-body);
+  color: var(--arc-text-secondary);
   font-weight: 600;
+  font-size: 12px;
 }
+.active .step-index { background: var(--draft-accent); color: var(--arc-bg-surface); }
+.step-copy { display: grid; gap: 3px; line-height: 1.45; }
+.step-copy strong { font-weight: 600; font-size: 14px; }
+.step-copy span, .required { font-size: 12px; color: var(--arc-text-secondary); }
+.disabled .step-copy strong { color: var(--arc-text-secondary); }
+.required { color: var(--draft-accent); }
+.step-detail { padding: 0 6px 6px 0; }
+.step-detail-head { padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--arc-border); }
+.step-detail-head h3 { margin: 0 0 4px; font-size: 16px; }
+.step-config, .field-block { display: flex; flex-direction: column; gap: 16px; }
+.field-block { min-width: 0; gap: 7px; }
+.field-block-head { display: flex; align-items: center; gap: 6px; }
+.field-label { font-size: 13px; font-weight: 600; }
 
 .field-head-actions {
   display: inline-flex;
@@ -1035,11 +768,8 @@ function handleConfirm(): void {
 
 .skill-picker-list {
   display: grid;
-  max-height: 210px;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
-  overflow-y: auto;
-  padding-right: 3px;
 }
 
 .skill-picker-card {
@@ -1135,36 +865,69 @@ function handleConfirm(): void {
 }
 
 .dialog-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+  border-top: 1px solid var(--arc-border);
+  background: var(--arc-bg-weak);
+}
+.dialog-footer :deep(.n-button) {
+  padding-inline: 20px;
+  border-radius: 8px;
+  height: 36px;
+  font-weight: 500;
+}
+.dialog-footer :deep(.n-button__border), .dialog-footer :deep(.n-button__state-border) { border-radius: inherit; }
+.generation-summary, .invalid-step {
+  margin-right: auto;
+  gap: 7px;
+  color: var(--arc-text-secondary);
+  font-size: 13px;
+}
+.generation-summary span {
+  margin-left: 6px;
+  padding-left: 13px;
+  border-left: 1px solid var(--arc-border-strong);
+  line-height: 1.1;
+}
+.invalid-step { color: var(--arc-danger); text-align: left; }
+.invalid-step svg { flex: none; }
+.draft-dialog :deep(:focus-visible:not(input, textarea, .n-button)) {
+  outline: 2px solid var(--arc-primary);
+  outline-offset: -2px;
+  border-radius: 6px;
 }
 
-@media (max-width: 640px) {
-  .overview-grid,
-  .context-preview-grid,
-  .workflow-layout {
-    grid-template-columns: 1fr;
+@media (max-width: 760px), (max-height: 560px) {
+  .draft-dialog {
+    --gutter: 18px;
+    width: calc(100vw - 24px);
+    height: calc(100dvh - 24px);
   }
+  .dialog-body { display: block; overflow-y: auto; padding-block: 14px; }
+  .dialog-header { padding-top: 12px; }
+  .dialog-footer { padding-block: 12px; }
+  .panel-switch {
+    position: sticky;
+    top: -14px;
+    z-index: 2;
+    gap: 16px;
+    background: var(--arc-bg-surface);
+  }
+  .workflow-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; gap: 16px; }
+  .step-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .step-list, .step-detail { overflow: visible; }
+  .overview-grid { grid-template-columns: 160px minmax(0, 1fr); gap: 12px; }
+}
 
-  .config-form {
-    max-height: min(78vh, 720px);
-  }
-
-  .field-label {
-    align-self: flex-start;
-  }
-
-  .field-block-head {
-    align-items: center;
-  }
-
-  .compact-field-block {
-    max-width: none;
-  }
-
-  .step-detail {
-    position: static;
-  }
+@media (max-width: 560px) {
+  .draft-dialog { --gutter: 14px; }
+  .overview-grid { grid-template-columns: minmax(0, 1fr); }
+  .overview-field:first-child { grid-template-columns: 1fr 165px; grid-template-rows: 40px; align-items: center; }
+  .panel-switch { gap: 12px; flex-wrap: wrap; row-gap: 0; }
+  .panel-switch button[aria-pressed] { font-size: 13px; gap: 4px; }
+  .panel-switch button[aria-pressed] svg, .panel-switch .field-help, .generation-summary span, .generation-summary svg { display: none; }
+  .dialog-footer { gap: 7px; }
+  .dialog-footer :deep(.n-button) { padding-inline: 12px; }
+  .step-item { gap: 5px; padding-right: 6px; }
+  .step-main { padding-left: 6px; }
+  .step-index { display: none; }
 }
 </style>
