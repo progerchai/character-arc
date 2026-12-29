@@ -768,6 +768,17 @@ function remapArchiveContent(
   for (const event of content.assistantV2.events) assign(event.id, 'event')
   for (const change of content.assistantV2.stagedChanges) assign(change.id, 'stage')
 
+  // idMap 也包含未选模块和其他类型的实体。仅允许大纲引用这次实际导入的同类资料。
+  const relatedIds = (module: ProjectArchiveModule, entries: { id: string }[]) => {
+    const imported = new Set(modules.has(module) ? entries.map(entry => entry.id) : [])
+    return (ids?: string[]): string[] => Array.isArray(ids)
+      ? ids.filter(id => id && imported.has(id)).map(id => mapId(idMap, id))
+      : []
+  }
+  const characterIds = relatedIds('characters', content.workspace.characters)
+  const organizationIds = relatedIds('characters', content.workspace.organizations)
+  const worldviewIds = relatedIds('worldview', content.workspace.worldviewEntries)
+
   const project: ProjectRecord = {
     ...content.project,
     id: targetProjectId,
@@ -817,7 +828,10 @@ function remapArchiveContent(
       ? content.workspace.outlineItems.map((item) => ({
           ...item,
           id: mapId(idMap, item.id),
-          volumeId: mapId(idMap, item.volumeId)
+          volumeId: mapId(idMap, item.volumeId),
+          relatedCharacterIds: characterIds(item.relatedCharacterIds),
+          relatedOrganizationIds: organizationIds(item.relatedOrganizationIds),
+          relatedWorldviewIds: worldviewIds(item.relatedWorldviewIds)
         }))
       : [],
     chapters: modules.has('chapters')
