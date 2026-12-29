@@ -295,6 +295,8 @@ declare global {
         preview?: import('@shared/continuation-import').ContinuationNovelFilePreview & { sourceHash: string }
         error?: string
       }>
+      generateAutoDraftText: (request: import('@shared/auto-draft').AutoDraftRequest & { id: string }) => Promise<string>
+      cancelAutoDraftText: (id: string) => Promise<void>
       generateAi: (payload: unknown) => Promise<{
         success: boolean
         result?: unknown

@@ -7,6 +7,7 @@ import { createDefaultWorkflowDocuments } from '@/features/novelWorkflow/documen
 import { createDefaultNovelWorkflowStages } from '@/features/novelWorkflow/stages'
 import { DEFAULT_CHAPTER_WORD_TARGET, normalizeChapterWordTarget } from '@/features/chapters/wordTarget'
 import { getChapterCharacterCount } from '@/features/chapters/editorContent'
+import { draftHtml, draftInsertionIndex, draftOutlines, draftSlot, hasDraftBody } from '@/features/chapters/autoDraft'
 import { formatProjectWordCount } from '@/features/projects/wordCount'
 import { createProjectEditedAt } from '@/features/projects/lastEdited'
 import { resolveProjectPremise } from '@/features/projects/premise'
@@ -2571,6 +2572,66 @@ export const useAppStore = defineStore('app', () => {
     schedulePersist('fast')
   }
 
+  /** 自动续写在校审成功后才创建或填充空稿，不改变当前工作台和编辑焦点。 */
+  async function saveAutoDraftChapter(input: {
+    projectId: string
+    outlineId: string
+    chapterId?: string
+    target: number
+    text: string
+    note: string
+  }): Promise<void> {
+    const { projectId, outlineId, chapterId, target, text, note } = input
+    if (!hasHydrated.value || selectedProjectId.value !== projectId || !projectWorkspaces.value[projectId]) {
+      throw new Error('作品已切换，未写入本章。')
+    }
+    const workspace = projectWorkspaces.value[projectId]
+    const ordered = draftOutlines(workspace.outlineVolumes, workspace.outlineItems)
+    const item = ordered.find(x => x.id === outlineId)
+    if (!item || item.status === 'done' || !workspace.outlineVolumes.some(v => v.id === item.volumeId)) {
+      throw new Error('大纲已完成或分卷已移除，未写入本章。')
+    }
+    const existing = draftSlot(item, workspace.chapters)
+    if (existing?.id !== chapterId || (existing && (hasDraftBody(existing) || existing.status !== 'draft'))) {
+      throw new Error('目标章节已变化，保留现有内容。')
+    }
+    const chapter = normalizeChapterDraft({
+      id: existing?.id ?? uniqueId('chapter'),
+      volumeId: item.volumeId,
+      outlineItemId: item.id,
+      title: existing?.outlineItemId ? existing.title : item.title,
+      summary: existing?.summary && existing.summary !== '待补充章节摘要' && existing.summary !== item.summary
+        ? existing.summary + '\n\n【承接记录】' + note.trim()
+        : note.trim() || item.summary,
+      status: 'draft',
+      wordTarget: String(target),
+      content: draftHtml(text),
+      sortOrder: existing?.sortOrder ?? 0
+    })
+    let nextChapters = [...workspace.chapters]
+    if (existing) {
+      nextChapters[nextChapters.findIndex(c => c.id === chapter.id)] = chapter
+    } else {
+      const index = draftInsertionIndex(item, ordered, workspace.outlineVolumes, nextChapters)
+      nextChapters.splice(index, 0, chapter)
+      nextChapters = assignSparseChapterOrder(nextChapters, [chapter.id]).items
+    }
+    projectWorkspaces.value[projectId] = {
+      ...workspace,
+      chapters: nextChapters,
+      outlineItems: workspace.outlineItems.map(x => x.id === outlineId && x.status !== 'done'
+        ? { ...x, status: 'drafting' as const } : x)
+    }
+    syncProjectWordCount(projectId)
+    syncSelectedChapter()
+    // saveChapters 仅能 UPDATE。统一保存新增章、绑定关系和大纲状态，再推进断点。
+    await persistWorkspace()
+    if (persistenceError.value) throw new Error(persistenceError.value)
+    touchChapterContent(projectId, chapter.id)
+    evictChapterContentCache()
+    scheduleWorkspaceSync()
+  }
+
   /** 拖拽移动章节位置，跨卷时自动更新章节所属分卷 */
   function moveChapter(
     chapterId: string,
@@ -4000,6 +4061,7 @@ export const useAppStore = defineStore('app', () => {
     createWorldviewEntry,
     createChapter,
     createChapterFromOutlineItem,
+    saveAutoDraftChapter,
     chapterVolumeGroups,
     activeGlobalAssistantSession,
     currentTheme,

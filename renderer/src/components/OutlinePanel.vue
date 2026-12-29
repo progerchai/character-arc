@@ -14,6 +14,7 @@ import { toIpcPayload } from '@/utils/ipcPayload'
 import type { DropdownOption, SelectOption } from 'naive-ui'
 import type { OutlineImportNewVolume, OutlineImportPlanEntry, OutlineImportVolumeUpdate, OutlineItem, OutlineItemStatus, OutlineVolume } from '@/types/app'
 import AiEnhancePreview from './AiEnhancePreview.vue'
+import AutoDraftControl from './AutoDraftControl.vue'
 import type { EnhanceFieldDiff } from './AiEnhancePreview.vue'
 import { useIncrementalList } from '@/composables/useIncrementalList'
 
@@ -2008,6 +2009,7 @@ watch(
             <ChevronDown :size="14" />
           </button>
         </n-dropdown>
+        <AutoDraftControl :key="appStore.selectedProjectId" />
         <button class="soft-button neutral" :disabled="unboundOutlineItems.length === 0" @click="createAllUnboundChapters">
           <Files :size="16" />
           <span>一键生成章节{{ unboundOutlineItems.length ? ` (${unboundOutlineItems.length})` : '' }}</span>
@@ -2842,6 +2844,7 @@ watch(
   gap: 8px;
   flex-wrap: wrap;
   flex-shrink: 0;
+  max-width: 100%;
   padding-top: 4px;
 }
 

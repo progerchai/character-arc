@@ -1,4 +1,5 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
+import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -12,6 +13,7 @@ import type {
   ReferenceStyleChunkResult
 } from './ai/shared-types'
 import { registerAiIpcHandlers } from './ai/ipc'
+import { registerAutoDraftIpc } from './ai/auto-draft-ipc'
 import { shutdownCodexCli, warmCodexCli } from './ai/codex-cli'
 import { type ReferenceNovelLocalContext } from './referenceAnalysis'
 import { registerMainIpcHandlers } from './register-main-ipc'
@@ -715,6 +717,12 @@ registerMainIpcHandlers({
 })
 
 // ── AI IPC registration ──
+registerAutoDraftIpc(
+  ipcMain,
+  () => latestWorkspaceSnapshot?.appSettings,
+  process.env.ELECTRON_RENDERER_URL || pathToFileURL(join(__dirname, '../../out/renderer/index.html')).href
+)
+
 registerAiIpcHandlers({
   getLatestWorkspaceSnapshot: () => latestWorkspaceSnapshot,
   emitAiRunEvent: emitAiRunEvent as (payload: { projectId: string; meta: Record<string, unknown> }) => void,

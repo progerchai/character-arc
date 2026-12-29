@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import packageJson from '../../package.json'
+import type { AutoDraftRequest } from '@shared/auto-draft'
 import {
   IPC_CHANNELS,
   type ChapterMutationEvent,
@@ -113,6 +114,9 @@ contextBridge.exposeInMainWorld('characterArc', {
   getProjectSkillsContext: (projectId: string) => ipcRenderer.invoke('characterarc:project-skills-context', projectId),
 
   // ── AI 任务 ──
+  generateAutoDraftText: ({ id, stage, system, user }: AutoDraftRequest & { id: string }): Promise<string> =>
+    ipcRenderer.invoke('characterarc:auto-draft-generate', { id, stage, system, user }),
+  cancelAutoDraftText: (id: string): Promise<void> => ipcRenderer.invoke('characterarc:auto-draft-cancel', id),
   /** 发送一次非流式 AI 生成请求，返回完整结果 */
   generateAi: (payload: unknown) => ipcRenderer.invoke('characterarc:ai-generate', toIpcPayload(payload)),
   /** 取消一个正在进行的非流式 AI 任务（按 clientTaskId） */

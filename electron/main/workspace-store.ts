@@ -862,7 +862,7 @@ async function migrateLegacyWorkspaceFile(db: DatabaseSync): Promise<void> {
 
 export function readWorkspaceSnapshot(
   db: DatabaseSync,
-  options: { includeChapterContent?: boolean; onProgress?: (progress: WorkspaceLoadProgress) => void } = {}
+  options: { includeChapterContent?: boolean; migrateAiRuns?: boolean; onProgress?: (progress: WorkspaceLoadProgress) => void } = {}
 ): WorkspacePayload | null {
   const report = (percent: number, message: string) => options.onProgress?.({ percent, message })
   const includeChapterContent = options.includeChapterContent !== false
@@ -1298,7 +1298,7 @@ export function readWorkspaceSnapshot(
 
   report(72, '正在读取 AI 调用记录和创作资料…')
   // 旧版本按项目存储日志；迁移到无项目外键的全局历史表，保留 project_id 作为可选上下文。
-  db.exec(`
+  if (options.migrateAiRuns !== false) db.exec(`
     INSERT OR IGNORE INTO global_ai_runs (
       id, project_id, chapter_id, task, provider, model, status, started_at, finished_at,
       duration_ms, used_knowledge_json, tool_calls_json, usage_json, repair_triggered,
